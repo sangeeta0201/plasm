@@ -91,5 +91,7 @@
 %define AQL_HDR_KERNEL_DISPATCH         0x0B02
 %define AQL_HDR_KERNEL_DISPATCH_NOBAR   0x0A02
 %define AQL_HDR_KERNEL_DISPATCH_SYS     0x1502
+%define AQL_HDR_KERNEL_DISPATCH_NOREL   0x0302  ; barrier, agent acquire, no release fence
+%define AQL_HDR_KERNEL_DISPATCH_NOBAR_NOREL 0x0202  ; agent acquire, no release fence
 %define AQL_HDR_BARRIER_AND             0x1503
 %define AMD_SIGNAL_KIND_USER            1

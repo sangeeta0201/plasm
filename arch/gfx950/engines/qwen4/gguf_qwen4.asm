@@ -1047,6 +1047,34 @@ qwen4_load_models:
     inc r13d
     cmp r13d,(Q4_N_LAYER + 1)
     jb .rtr_lp
+%ifdef Q4_FUSE
+    ; 8. make FUSE=1: BF16 copies of the six Q5_K HC matrices of the MTP layer and
+    ;    head (row-major, round to nearest even, 24 MiB) for run_hc_fused_mtp, which
+    ;    runs k_hc_fused_bf16_b4 on them; the tensor pointers are replaced, as above
+%macro HC_BF16 2                ; tensor pointer, Q5_K super-blocks
+    mov rsi,%1
+    sub rsi,[g_vram_weights]
+    add rsi,[s1_data]           ; src Q5_K in host RAM
+    mov rdi,r14
+    mov %1,rdi                  ; replace with the BF16 GPU VA
+    mov ecx,%2
+    call repack_q5k_to_bf16
+    add r14,(%2 * 512)
+%endmacro
+    mov rdi,((2 * (260 * 32 + 8192) + 256 * 32 + 8192) * 512)
+    mov rsi,KFD_ALLOC_VRAM_PUBLIC
+    call kfd_alloc
+    test rax,rax
+    jz .bad_vram
+    mov r14,rax
+    lea rbx,[g_layers + Q4_N_LAYER * Q4Layer_size]
+    HC_BF16 [rbx+Q4Layer.hc_attn_down_inject], (260 * 32)
+    HC_BF16 [rbx+Q4Layer.hc_attn_up], 8192
+    HC_BF16 [rbx+Q4Layer.hc_ffn_down_inject], (260 * 32)
+    HC_BF16 [rbx+Q4Layer.hc_ffn_up], 8192
+    HC_BF16 [g_mtp_hc_down], (256 * 32)
+    HC_BF16 [g_mtp_hc_up], 8192
+%endif
 %ifdef FP8
     ; VRAM layout of the FP8 build (weights region in 1 GiB chunks + draft head + routers)
 %macro VL_PR 2                  ; message, qword value
@@ -1262,6 +1290,9 @@ repack_q5k_to_q4:
 
 .sb_lp:
     ; 1. Dequantize 1 Q5_K super-block (256 floats) -> q5k_tmp_f32
+    ;    (also expanded by repack_q5k_to_bf16; its labels are local to the
+    ;    routine that expands it, so at most once per routine)
+%macro Q5K_SBLK_F32 0
     movzx eax,word [r12+0]
     vmovd xmm0,eax
     vcvtph2ps xmm0,xmm0         ; d
@@ -1273,14 +1304,14 @@ repack_q5k_to_q4:
     xor r15d,r15d               ; g = 0..3
 .g_lp:
     lea ecx,[r15d*2]
-    call .get_sm
+    call repack_q5k_to_q4.get_sm
     vcvtsi2ss xmm2,xmm2,eax
     vmulss xmm2,xmm2,xmm0       ; d * sc0
     vcvtsi2ss xmm3,xmm3,edx
     vmulss xmm3,xmm3,xmm1       ; dmin * m0
 
     lea ecx,[r15d*2+1]
-    call .get_sm
+    call repack_q5k_to_q4.get_sm
     vcvtsi2ss xmm4,xmm4,eax
     vmulss xmm4,xmm4,xmm0       ; d * sc1
     vcvtsi2ss xmm5,xmm5,edx
@@ -1326,6 +1357,8 @@ repack_q5k_to_q4:
     inc r15d
     cmp r15d,4
     jb .g_lp
+%endmacro
+    Q5K_SBLK_F32
 
     ; 2. Quantize 8 x 32-float blocks in q5k_tmp_f32 -> 8 x 18B Q4_0 at r13
     lea rsi,[q5k_tmp_f32]
@@ -1433,6 +1466,52 @@ repack_q5k_to_q4:
     shl esi,4
     or edx,esi
     ret
+
+%ifdef Q4_FUSE
+; ============================================================================
+; repack_q5k_to_bf16(rsi = src_q5k, rdi = dst_bf16, rcx = n_sblks)
+; make FUSE=1: dequantizes each 176B Q5_K super-block (256 elems) -> 256 BF16
+; (round to nearest even). Preserves rbx, r12..r15.
+; ============================================================================
+repack_q5k_to_bf16:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12,rsi                 ; src Q5_K ptr
+    mov r13,rdi                 ; dst BF16 ptr
+    mov r14,rcx                 ; remaining super-blocks
+
+.sb_lp:
+    Q5K_SBLK_F32                ; -> q5k_tmp_f32
+
+    lea rsi,[q5k_tmp_f32]
+    xor ecx,ecx
+.cvt:
+    mov eax,[rsi+rcx*4]
+    mov edx,eax
+    shr edx,16
+    and edx,1
+    lea eax,[rax+rdx+0x7FFF]    ; round to nearest even
+    shr eax,16
+    mov [r13+rcx*2],ax
+    inc ecx
+    cmp ecx,256
+    jb .cvt
+
+    add r12,176
+    add r13,512
+    dec r14
+    jnz .sb_lp
+
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+%endif
 
 ; ============================================================================
 ; qwen4_embed_token(edi = tok_id, rsi = dst_f32_2048)

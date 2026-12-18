@@ -37,6 +37,7 @@ bits 64
 %define L_XD    8192            ; x d, s [4 tok][64 blk][8 B]
 %define L_GU    10240           ; row sums [mat][tok][32] f32
 
+%ifndef BODY_ONLY   ; -DBODY_ONLY: code only, %included by k_router_shexp_gu_b4.asm
 %ifdef B8   ; -DB8 (k_shexp_gu_swiglu_b8.bin): a second pass for tokens 4..7: x at +0x48 x1,
             ; out_q8 at +0x50 out1 (y_g = y_u = 0 required), same W registers (raw copy v92..v111)
 CDNA4_KERNEL_DESC 256, 88, 0, 112, 64, 0x80
@@ -44,6 +45,7 @@ CDNA4_KERNEL_DESC 256, 88, 0, 112, 64, 0x80
 CDNA4_KERNEL_DESC 256, 72, 0, 92, 56, 0x80
 %endif
 times (256 - 64) db 0
+%endif
 %ifdef B8G  ; -DB8G (k_shexp_gu_swiglu_b8.bin): WGs 16..31 = half 1 (x, out_q8 + ACT_H1_OFF; y_g = y_u = 0)
     PF_ENTRY 32
 %else

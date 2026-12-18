@@ -13,6 +13,9 @@
 ;   * memory scope bits are sc0 / sc1 / nt (gfx940+ names of glc/scc/slc).
 ; ============================================================================
 
+%ifndef CDNA4_GFX950_INC
+%define CDNA4_GFX950_INC
+
 ; --- Operand encodings (GFX9: 9-bit src, 8-bit vdst, 7-bit sdst) ---
 ; SGPRs s0..s101 = 0..101; flat_scratch 102/103, xnack_mask 104/105,
 ; vcc 106/107, ttmp0..15 = 108..123, m0 = 124, exec 126/127.
@@ -428,9 +431,16 @@
 ;   dw0 = 0xDC000000 | sc1 << 25 | op << 18 | nt << 17 | sc0 << 16 | 2 << 14
 ;         | offset[12:0] (signed)
 ;   dw1 = vdst << 24 | saddr << 16 | data << 8 | vaddr   (saddr 0x7F = off)
+; -DWT_STORES: every store (op 0x18..0x1F) also gets sc0 sc1, i.e. it is
+; written through at system scope, so a dispatch needs no release fence
+; (arch/gfx950/runtime/kfd.asm).
 ; ============================================================================
 %macro C4_GLOBAL 7                      ; op, vdst, vaddr, vdata, saddr, offset, cpol
+%if %isdef(WT_STORES) && (((%1) & 0x7F) >= 0x18) && (((%1) & 0x7F) <= 0x1F)
+    dd (0xDC000000 | (((%1) & 0x7F) << 18) | (2 << 14) | ((%6) & 0x1FFF) | C4_CPOL_BITS((%7) | CPOL_SYS))
+%else
     dd (0xDC000000 | (((%1) & 0x7F) << 18) | (2 << 14) | ((%6) & 0x1FFF) | C4_CPOL_BITS(%7))
+%endif
     dd ((((%2) & 0xFF) << 24) | (((%5) & 0x7F) << 16) | (((%4) & 0xFF) << 8) | ((%3) & 0xFF))
 %endmacro
 ; Loads: vdst, vaddr, saddr, offset, cpol
@@ -786,3 +796,5 @@
     %assign _cbmw_j _cbmw_j + 1
     %endrep
 %endmacro
+
+%endif ; CDNA4_GFX950_INC

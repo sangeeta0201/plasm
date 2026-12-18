@@ -22,6 +22,7 @@
 bits 64
 %include "cdna4_gfx950.inc"
 
+%ifndef BODY_ONLY               ; -DBODY_ONLY: code only, %included by k_qkvz_ba_b4.asm
 %ifdef B8                       ; -DB8: 8 tokens (k_gemv_q4_0_b8_lx.bin): tokens 4..7 (x at +0x30 x1,
 CDNA4_KERNEL_DESC 256, 64, 40960, 200, 64, 0x80   ; y at +0x38 y1, same strides) run the same per-row
 %elifdef BN                     ; -DBN: N_SEQ groups of 4 rows (kernarg +0x30 = groups; group g: x, y + 4 g strides)
@@ -30,6 +31,7 @@ CDNA4_KERNEL_DESC 256, 56, 20480, 200, 56, 0x80
 CDNA4_KERNEL_DESC 256, 48, 20480, 176, 48, 0x80
 %endif
 times (256 - 64) db 0
+%endif
 
 %define V_WOFF  1               ; lane * 18
 %define V_XOFF  2               ; lane * 40 (LDS x, token 0, set 0)

@@ -19,6 +19,9 @@
 ;       barrier: 0 = NOBAR (may overlap the previous packet, agent scope)
 ;                1 = BAR   (waits for the previous packet, agent scope)
 ;                2 = SYS   (waits for the previous packet, system scope)
+;       -DWT_STORES (every kernel store written through at system scope, see
+;       C4_GLOBAL in toolchain/isa/cdna4_gfx950.inc): 0 and 1 keep the
+;       agent-scope acquire and drop the release fence.
 ;   kfd_kick() -> void      (publish wptr, ring the doorbell, no wait)
 ;   kfd_sync() -> rax (0 ok, -1 on 15 s timeout)
 ;   kfd_dispatch(rdi, rsi, edx, ecx, r8d) -> rax   (enqueue SYS + sync)
@@ -41,6 +44,14 @@ bits 64
 default rel
 
 %include "kfd_consts.inc"
+
+%ifdef WT_STORES                                ; headers of barrier modes 0 / 1 (kfd_enqueue)
+%define KFD_HDR_NOBAR       AQL_HDR_KERNEL_DISPATCH_NOBAR_NOREL
+%define KFD_HDR_BAR         AQL_HDR_KERNEL_DISPATCH_NOREL
+%else
+%define KFD_HDR_NOBAR       AQL_HDR_KERNEL_DISPATCH_NOBAR
+%define KFD_HDR_BAR         AQL_HDR_KERNEL_DISPATCH
+%endif
 
 %define KFD_RING_SIZE       0x10000000          ; 256 MiB = 4M AQL packets: an engine run never
                                                 ; wraps (gfx950 CP: an idle queue near the
@@ -1109,10 +1120,10 @@ kfd_enqueue:
     mov r11d,r9d                ; r9d > 2: raw AQL header (tests / benchmarks)
     cmp r9d,2
     ja .hdr_go
-    mov r11d,AQL_HDR_KERNEL_DISPATCH_NOBAR
+    mov r11d,KFD_HDR_NOBAR
     test r9d,r9d
     jz .hdr_go
-    mov r11d,AQL_HDR_KERNEL_DISPATCH
+    mov r11d,KFD_HDR_BAR
     cmp r9d,2
     jne .hdr_go
     mov r11d,AQL_HDR_KERNEL_DISPATCH_SYS

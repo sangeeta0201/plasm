@@ -5,6 +5,18 @@ BUILD := build
 MTP_K ?= 3
 DF2 ?= 0
 SAMPLING ?= 0
+# make FUSE=1 (c = 1, MTP_K = 3, MAX_SEQ = 2048; not with FP8, SAMPLING, DF2 or C4): build/fuse/qwen4_kfd,
+# fewer dispatches per MTP round (main.asm Q4_FUSE) and write-through stores in every kernel (-DWT_STORES,
+# cdna4_gfx950.inc), so kfd_enqueue drops the release fence of each dispatch (kfd.asm)
+FUSE ?= 0
+ifeq ($(FUSE),1)
+ifneq ($(filter 1,$(FP8) $(SAMPLING) $(DF2) $(C4))$(filter-out 3,$(MTP_K))$(filter-out 2048,$(MAX_SEQ)),)
+$(error FUSE=1 is the c = 1, MTP_K = 3, MAX_SEQ = 2048 build without FP8, SAMPLING, DF2 or C4)
+endif
+BUILD := build/fuse
+NASM_INC += -DWT_STORES
+endif
+FUSEDEF := $(if $(filter 1,$(FUSE)),-DQ4_FUSE)
 SMPX := $(if $(filter 1,$(SAMPLING)),_smp)
 SMP_BINS := $(if $(filter 1,$(SAMPLING)),$(BUILD)/k_sample.bin $(BUILD)/k_lmhead_q4_0_b4_r128_smp.bin $(BUILD)/k_lmhead_q4_0_b4_r128_hs_smp.bin smp_host.inc)
 DF_BINS := $(if $(filter 1,$(DF2)),$(patsubst %,$(BUILD)/%.bin,k_df_gemv_q8_b8 k_df_norm k_df_conv0 k_df_attn \
@@ -101,14 +113,23 @@ $(BUILD)/kfd.o: $(ROOT)/arch/gfx950/runtime/kfd.asm $(ROOT)/arch/gfx950/runtime/
 	nasm $(NASM_INC) -Wall -Werror -w-reloc-rel -w-reloc-abs -I$(ROOT)/arch/gfx950/runtime -f elf64 $< -o $@
 
 $(BUILD)/gguf_qwen4.o: gguf_qwen4.asm qwen4_consts.inc $(ROOT)/arch/gfx950/runtime/kfd_consts.inc | $(BUILD)
-	$(NASMH) -f elf64 $< -o $@
+	$(NASMH) $(FUSEDEF) -f elf64 $< -o $@
 
 $(BUILD)/tokenizer_qwen4.o: tokenizer_qwen4.asm $(ROOT)/arch/gfx950/runtime/kfd_consts.inc | $(BUILD)
 	$(NASMH) $(if $(filter 1,$(EFFORT_HIGH)),-DEFFORT_HIGH) -f elf64 $< -o $@
 $(BUILD)/tokenizer_qwen4.o: $(shell mkdir -p $(BUILD); echo '$(EFFORT_HIGH)' | cmp -s - $(BUILD)/.effort_high || echo '$(EFFORT_HIGH)' > $(BUILD)/.effort_high; echo $(BUILD)/.effort_high)
 
 $(BUILD)/main$(SEQX)$(SMPX).o: main.asm qwen4_consts.inc pf_host.inc $(ROOT)/arch/gfx950/runtime/kfd_consts.inc $(ROOT)/arch/gfx950/runtime/model_paths.inc $(KERNEL_BINS) $(BUILD)/k_step_accept7.bin $(BUILD)/k_gemv_q4_0_b8_lx.bin $(BUILD)/k_hc_dn_b8.bin $(BUILD)/k_shexp_gu_swiglu_b8.bin $(BUILD)/k_gdn_norm_gate_b8.bin $(BUILD)/k_gemv_q8_b8_fast.bin $(BUILD)/k_gemv_bf16_b8.bin $(BUILD)/k_hc_up_c8_b8.bin $(BUILD)/k_gemv_q4_0_b8.bin $(BUILD)/k_router_select_dedup_b8.bin $(MOE_B8_BINS) $(ATT_B8_BINS) $(BUILD)/k_ple_conv8.bin $(DF_BINS) $(BUILD)/k_lmhead_q4_0_b4_r128_hs.bin $(BUILD)/k_gemv_q4_0_hs.bin $(SEQBIN) $(SMP_BINS) | $(BUILD)
-	$(NASMH) -DMTP_K=$(MTP_K) $(SEQDEF) $(if $(filter 1,$(DF2)),-DDRAFT_DF2) $(BENCHDEF) $(if $(SMPX),-DSAMPLING) -f elf64 $< -o $@
+	$(NASMH) -DMTP_K=$(MTP_K) $(SEQDEF) $(if $(filter 1,$(DF2)),-DDRAFT_DF2) $(BENCHDEF) $(if $(SMPX),-DSAMPLING) $(FUSEDEF) -f elf64 $< -o $@
+# FUSE=1: fused dispatches (k_qkvz_ba_b4, k_router_shexp_gu_b4, k_router_dedup_shdn_b4 %include the bodies
+# they run) and the B = 4 kernels of the FP8 build it reuses (k_hc_fused_bf16_b4, k_ple_conv4)
+FUSE_BINS := $(patsubst %,$(BUILD)/%.bin,k_qkvz_ba_b4 k_router_shexp_gu_b4 k_router_dedup_shdn_b4 k_gqa_gate_fast_q8 k_hc_fused_bf16_b4 k_ple_conv4)
+$(BUILD)/main$(SEQX)$(SMPX).o: $(if $(FUSEDEF),$(FUSE_BINS))
+$(BUILD)/k_qkvz_ba_b4.bin: kernels/k_gemv_q4_0_b4_lx.asm kernels/k_gemv_q8_b4_fast.asm
+$(BUILD)/k_router_shexp_gu_b4.bin: kernels/k_shexp_gu_swiglu_b4.asm
+$(BUILD)/k_router_dedup_shdn_b4.bin: kernels/k_router_select_dedup_b4.asm kernels/k_gemv_q4_0_b4.asm
+$(BUILD)/k_gqa_gate_fast_q8.bin: kernels/k_gqa_gate_fast.asm $(ROOT)/toolchain/isa/cdna4_gfx950.inc $(wildcard kernels/*.inc) | $(BUILD)
+	nasm $(NASM_INC) -Wall -Werror -I kernels/ -DQ8OUT -f bin $< -o $@
 
 $(BUILD)/k_gqa_gate_fast_long.bin: kernels/k_gqa_gate_fast.asm $(ROOT)/toolchain/isa/cdna4_gfx950.inc $(wildcard kernels/*.inc) | $(BUILD)
 	nasm $(NASM_INC) -Wall -Werror -I kernels/ -DLONG -f bin $< -o $@
@@ -292,8 +313,8 @@ $(BUILD)/main_$(NSTAG).o: main.asm qwen4_consts.inc pf_host.inc ns_host.inc ns_r
 $(BUILD)/qwen4_kfd_$(NSTAG): $(BUILD)/main_$(NSTAG).o $(BUILD)/gguf_qwen4.o $(BUILD)/tokenizer_qwen4.o $(BUILD)/kfd_ns.o
 	ld -static -nostdlib -z noexecstack -o $@ $^
 
-verify: $(KERNEL_BINS) $(BUILD)/qwen4_kfd
-	@for k in $(KERNELS); do \
+verify: $(KERNEL_BINS) $(if $(FUSEDEF),$(FUSE_BINS)) $(BUILD)/qwen4_kfd
+	@for k in $(KERNELS) $(if $(FUSEDEF),$(FUSE_BINS:$(BUILD)/%.bin=%)); do \
 		python3 $(ROOT)/toolchain/verify/rdna.py --arch gfx950 --objdump $(OBJDUMP) --skip-desc 256 $(BUILD)/$$k.bin | tail -n 1 || exit 1; \
 	done
 	! readelf -lW $(BUILD)/qwen4_kfd | grep -q INTERP

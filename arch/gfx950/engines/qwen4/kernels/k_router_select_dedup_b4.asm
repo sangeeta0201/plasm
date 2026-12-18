@@ -176,8 +176,10 @@ bits 64
 CDNA4_KERNEL_DESC 256, 96, 1280, 132, 80, 0x80
 times (256 - 64) db 0
 %else
+%ifndef BODY_ONLY                      ; -DBODY_ONLY: code only, %included by k_router_dedup_shdn_b4.asm
 CDNA4_KERNEL_DESC 256, 96, 1280, 132, 62, 0x80
 times (256 - 64) db 0
+%endif
 %ifdef B8                              ; -DB8 (k_router_select_dedup_b8.bin): WG 1 = half 1
     PF_ENTRY 2                         ; run-ahead prefetch WGs: tgid >= 2
 %else

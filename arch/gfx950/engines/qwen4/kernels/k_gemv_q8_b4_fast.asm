@@ -14,6 +14,7 @@
 bits 64
 %include "cdna4_gfx950.inc"
 
+%ifndef BODY_ONLY   ; -DBODY_ONLY: code only, %included by k_qkvz_ba_b4.asm
 %ifdef B8   ; -DB8 (k_gemv_q8_b8_fast.bin, K = 2048 only): tokens 4..7 at x1 (+0x30) -> y1 (+0x38),
             ; same W registers, same per-token code (accumulators v6..v9)
 CDNA4_KERNEL_DESC 256, 64, 0, 47, 40, 0x80
@@ -21,6 +22,7 @@ CDNA4_KERNEL_DESC 256, 64, 0, 47, 40, 0x80
 CDNA4_KERNEL_DESC 256, 48, 0, 47, 32, 0x80
 %endif
 times (256 - 64) db 0
+%endif
 
 ; 32-elem Q8_0 x Q8_1 dot for 1 token:
 ;   v14 = d_w, v16..v19 = qw_lo, v20..v23 = qw_hi

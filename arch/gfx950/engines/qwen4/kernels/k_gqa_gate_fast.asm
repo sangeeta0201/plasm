@@ -37,6 +37,11 @@
 ; t >> 2 >= V or its bit is set; the other keys are -inf. The row max of a sub-chunk is
 ; at least -1e30 (a fully masked row gives m = -1e30, l = 0, O = 0; the merges stay
 ; finite). Dense (no mask, or V = 0): the same bits as k_gqa_gate_fast_long.bin.
+;
+; -DQ8OUT (k_gqa_gate_fast_q8.bin, make FUSE=1): kernarg 64 B, +0x38 u64 Q8_1 out
+; (token tok, KV head kvh: 64 blocks at + (2 tok + kvh) * 2560). The WG that
+; stores out of (tok, kvh) also quantizes it (the -DNS code, k_quant_q8_1 math):
+; no separate k_quant_q8_1 dispatch for the output projection.
 ; ============================================================================
 bits 64
 %if %isdef(IDX) && !%isdef(LONG)
@@ -44,6 +49,9 @@ bits 64
 %endif
 %if %isdef(LONG) && (%isdef(NS) || %isdef(B8))
 %error "k_gqa_gate_fast: LONG is for the B = 1 / B = 4 kernel only"
+%endif
+%if %isdef(Q8OUT) && (%isdef(NS) || %isdef(LONG) || %isdef(B8) || %isdef(PFWS) || %isdef(IDX))
+%error "k_gqa_gate_fast: Q8OUT is for the B = 1 / B = 4 kernel only"
 %endif
 %include "c4_extra_attn.inc"
 
@@ -86,6 +94,8 @@ CDNA4_KERNEL_DESC 256, 80, LDS_BYTES, 256, 64, 0x80
 CDNA4_KERNEL_DESC 256, 64, LDS_BYTES, 256, 76, 0x80
 %elifdef LONG
 CDNA4_KERNEL_DESC 256, 56, LDS_BYTES, 256, 64, 0x80
+%elifdef Q8OUT
+CDNA4_KERNEL_DESC 256, 64, LDS_BYTES, 256, 64, 0x80
 %else
 CDNA4_KERNEL_DESC 256, 56, LDS_BYTES, 256, 48, 0x80
 %endif
@@ -990,8 +1000,12 @@ times (256 - 64) db 0
     C4_GLOBAL_STORE_DWORD 57, (36 + _i), 4, (1024 * _i), 0
 %assign _i (_i + 1)
 %endrep
-%ifdef NS                           ; fused Q8_1 of the 2048 outputs of (s, kvh) (k_quant_q8_1 math)
+%if %isdef(NS) || %isdef(Q8OUT)    ; fused Q8_1 of the 2048 outputs of (s, kvh) (k_quant_q8_1 math)
+%ifdef Q8OUT
+    C4_S_LOAD_DWORDX2    36, 0, 56                  ; Q8_1 out (kernarg +0x38)
+%else
     C4_S_LOAD_DWORDX2    36, 0, 72                  ; Q8_1 out of sequence 0 (kernarg +0x48)
+%endif
     C4_S_BARRIER                                    ; all LDS readers are done
 %assign _i 0
 %rep 4
@@ -1000,8 +1014,10 @@ times (256 - 64) db 0
 %endrep
     C4_S_WAITCNT_LGKMCNT 0
     C4_S_BARRIER
+%ifndef Q8OUT
     C4_S_ADD_U32         36, 36, 48
     C4_S_ADDC_U32        37, 37, 49                 ; + s * stride
+%endif
     C4_S_MUL_I32_LIT     33, 19, 2560               ; tk * 64 blocks * 40 B
     C4_S_MUL_I32_LIT     34, 25, 80                 ; wave w: blocks 16p + 2w + h
     C4_S_ADD_U32         33, 33, 34

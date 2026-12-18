@@ -19,8 +19,10 @@
 bits 64
 %include "cdna4_gfx950.inc"
 
+%ifndef BODY_ONLY                   ; -DBODY_ONLY: code only, %included by k_router_dedup_shdn_b4.asm
 CDNA4_KERNEL_DESC 256, 48, 0, 60, 40, 0x80
 times (256 - 64) db 0
+%endif
 
 %macro KERNEL_NTOK_FIXUP 0          ; n_tok = 4
     C4_S_MOV_B32         26, R_IMM(4)
