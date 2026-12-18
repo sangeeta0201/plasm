@@ -35,15 +35,38 @@ class Kernarg:
     def __init__(self):
         self.b = bytearray()
         self.fix = 0
+        self.rel = []  # ptr_rel() fields: (field offset, byte offset in this kernarg)
 
     def _align(self, n):
         while len(self.b) % n:
             self.b += b"\0"
 
-    def ptr(self, off):
+    def _fixed(self):
         self._align(8)
+        assert len(self.b) < 512, "ktest fixes up ptr fields in the first 512 bytes"
         self.fix |= 1 << (len(self.b) // 8)
+
+    def ptr(self, off):
+        self._fixed()
         self.b += struct.pack("<Q", off)
+        return self
+
+    def ptr_rel(self, off):
+        """Pointer to byte `off` of this kernarg's own copy, for a kernel that reads
+        a second kernarg block or a table placed in the same kernarg (sub())."""
+        self._fixed()
+        self.rel.append((len(self.b), off))
+        self.b += struct.pack("<Q", 0)
+        return self
+
+    def sub(self, ka):
+        """Append Kernarg `ka` (8-byte aligned); its ptr fields are fixed up here."""
+        self._align(8)
+        q = len(self.b) // 8
+        assert ka.fix << q < 1 << 64, "ktest fixes up ptr fields in the first 512 bytes"
+        self.fix |= ka.fix << q
+        self.rel += [(8 * q + f, 8 * q + off) for f, off in ka.rel]
+        self.b += ka.b
         return self
 
     def u64(self, v):
@@ -112,7 +135,11 @@ class Job:
         assert code_off % 256 == 0
         for _ in range(int(os.environ.get("KTEST_REPS", "1"))):
             # one kernarg copy per launch: ktest relocates ptr fields in place
-            ko = self.blob(bytes(ka.b) + b"\0" * 64, align=64)
+            ko = self._alloc(len(ka.b) + 64, 64)
+            kb = bytearray(ka.b)
+            for f, off in ka.rel:
+                struct.pack_into("<Q", kb, f, ko + off)
+            self.img[ko : ko + len(kb)] = kb
             self.launches.append(
                 (code_off, ko, grid_x, block_x, lds, int(queued) | (2 if mark else 0) | (4 if nobar else 0), ka.fix)
             )
