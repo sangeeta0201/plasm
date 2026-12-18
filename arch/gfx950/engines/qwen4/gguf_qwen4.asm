@@ -1047,8 +1047,8 @@ qwen4_load_models:
     inc r13d
     cmp r13d,(Q4_N_LAYER + 1)
     jb .rtr_lp
-%ifdef Q4_FUSE
-    ; 8. make FUSE=1: BF16 copies of the six Q5_K HC matrices of the MTP layer and
+%ifdef Q4_FUSE_HC
+    ; 8. make FUSE=1 FUSE_HC=1: BF16 copies of the six Q5_K HC matrices of the MTP layer and
     ;    head (row-major, round to nearest even, 24 MiB) for run_hc_fused_mtp, which
     ;    runs k_hc_fused_bf16_b4 on them; the tensor pointers are replaced, as above
 %macro HC_BF16 2                ; tensor pointer, Q5_K super-blocks
@@ -1467,10 +1467,10 @@ repack_q5k_to_q4:
     or edx,esi
     ret
 
-%ifdef Q4_FUSE
+%ifdef Q4_FUSE_HC
 ; ============================================================================
 ; repack_q5k_to_bf16(rsi = src_q5k, rdi = dst_bf16, rcx = n_sblks)
-; make FUSE=1: dequantizes each 176B Q5_K super-block (256 elems) -> 256 BF16
+; make FUSE=1 FUSE_HC=1: dequantizes each 176B Q5_K super-block (256 elems) -> 256 BF16
 ; (round to nearest even). Preserves rbx, r12..r15.
 ; ============================================================================
 repack_q5k_to_bf16:

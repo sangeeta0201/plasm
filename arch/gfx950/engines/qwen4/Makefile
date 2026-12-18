@@ -7,16 +7,21 @@ DF2 ?= 0
 SAMPLING ?= 0
 # make FUSE=1 (c = 1, MTP_K = 3, MAX_SEQ = 2048; not with FP8, SAMPLING, DF2 or C4): build/fuse/qwen4_kfd,
 # fewer dispatches per MTP round (main.asm Q4_FUSE) and write-through stores in every kernel (-DWT_STORES,
-# cdna4_gfx950.inc), so kfd_enqueue drops the release fence of each dispatch (kfd.asm)
+# cdna4_gfx950.inc), so kfd_enqueue drops the release fence of each dispatch (kfd.asm).
+# make FUSE=1 FUSE_HC=1: build/fuse_hc/qwen4_kfd, also each HC step of the MTP layer as one BF16
+# dispatch (main.asm Q4_FUSE_HC); that changes the draft numerics, so the output can differ
 FUSE ?= 0
+FUSE_HC ?= 0
 ifeq ($(FUSE),1)
 ifneq ($(filter 1,$(FP8) $(SAMPLING) $(DF2) $(C4))$(filter-out 3,$(MTP_K))$(filter-out 2048,$(MAX_SEQ)),)
 $(error FUSE=1 is the c = 1, MTP_K = 3, MAX_SEQ = 2048 build without FP8, SAMPLING, DF2 or C4)
 endif
-BUILD := build/fuse
+BUILD := build/fuse$(if $(filter 1,$(FUSE_HC)),_hc)
 NASM_INC += -DWT_STORES
+else ifeq ($(FUSE_HC),1)
+$(error FUSE_HC=1 needs FUSE=1)
 endif
-FUSEDEF := $(if $(filter 1,$(FUSE)),-DQ4_FUSE)
+FUSEDEF := $(if $(filter 1,$(FUSE)),-DQ4_FUSE $(if $(filter 1,$(FUSE_HC)),-DQ4_FUSE_HC))
 SMPX := $(if $(filter 1,$(SAMPLING)),_smp)
 SMP_BINS := $(if $(filter 1,$(SAMPLING)),$(BUILD)/k_sample.bin $(BUILD)/k_lmhead_q4_0_b4_r128_smp.bin $(BUILD)/k_lmhead_q4_0_b4_r128_hs_smp.bin smp_host.inc)
 DF_BINS := $(if $(filter 1,$(DF2)),$(patsubst %,$(BUILD)/%.bin,k_df_gemv_q8_b8 k_df_norm k_df_conv0 k_df_attn \
@@ -122,8 +127,8 @@ $(BUILD)/tokenizer_qwen4.o: $(shell mkdir -p $(BUILD); echo '$(EFFORT_HIGH)' | c
 $(BUILD)/main$(SEQX)$(SMPX).o: main.asm qwen4_consts.inc pf_host.inc $(ROOT)/arch/gfx950/runtime/kfd_consts.inc $(ROOT)/arch/gfx950/runtime/model_paths.inc $(KERNEL_BINS) $(BUILD)/k_step_accept7.bin $(BUILD)/k_gemv_q4_0_b8_lx.bin $(BUILD)/k_hc_dn_b8.bin $(BUILD)/k_shexp_gu_swiglu_b8.bin $(BUILD)/k_gdn_norm_gate_b8.bin $(BUILD)/k_gemv_q8_b8_fast.bin $(BUILD)/k_gemv_bf16_b8.bin $(BUILD)/k_hc_up_c8_b8.bin $(BUILD)/k_gemv_q4_0_b8.bin $(BUILD)/k_router_select_dedup_b8.bin $(MOE_B8_BINS) $(ATT_B8_BINS) $(BUILD)/k_ple_conv8.bin $(DF_BINS) $(BUILD)/k_lmhead_q4_0_b4_r128_hs.bin $(BUILD)/k_gemv_q4_0_hs.bin $(SEQBIN) $(SMP_BINS) | $(BUILD)
 	$(NASMH) -DMTP_K=$(MTP_K) $(SEQDEF) $(if $(filter 1,$(DF2)),-DDRAFT_DF2) $(BENCHDEF) $(if $(SMPX),-DSAMPLING) $(FUSEDEF) -f elf64 $< -o $@
 # FUSE=1: fused dispatches (k_qkvz_ba_b4, k_router_shexp_gu_b4, k_router_dedup_shdn_b4 %include the bodies
-# they run) and the B = 4 kernels of the FP8 build it reuses (k_hc_fused_bf16_b4, k_ple_conv4)
-FUSE_BINS := $(patsubst %,$(BUILD)/%.bin,k_qkvz_ba_b4 k_router_shexp_gu_b4 k_router_dedup_shdn_b4 k_gqa_gate_fast_q8 k_hc_fused_bf16_b4 k_ple_conv4)
+# they run) and the B = 4 kernels of the FP8 build it reuses (k_ple_conv4; FUSE_HC=1: k_hc_fused_bf16_b4)
+FUSE_BINS := $(patsubst %,$(BUILD)/%.bin,k_qkvz_ba_b4 k_router_shexp_gu_b4 k_router_dedup_shdn_b4 k_gqa_gate_fast_q8 k_ple_conv4 $(if $(filter 1,$(FUSE_HC)),k_hc_fused_bf16_b4))
 $(BUILD)/main$(SEQX)$(SMPX).o: $(if $(FUSEDEF),$(FUSE_BINS))
 $(BUILD)/k_qkvz_ba_b4.bin: kernels/k_gemv_q4_0_b4_lx.asm kernels/k_gemv_q8_b4_fast.asm
 $(BUILD)/k_router_shexp_gu_b4.bin: kernels/k_shexp_gu_swiglu_b4.asm

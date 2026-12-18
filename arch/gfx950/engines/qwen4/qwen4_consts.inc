@@ -425,9 +425,13 @@ endstruc
 %define KSLOT_QKVZ_BA_B4        0x72000     ; 8 KiB (k_qkvz_ba_b4: qkvz Q4_0 + ssm_ba Q8_0 GEMVs, 5.9 KiB)
 %define KSLOT_RTR_DEDUP_SHDN_B4 0x74000     ; 8 KiB (k_router_dedup_shdn_b4: router select + dedup + shexp down, 3.9 KiB)
 %define KSLOT_RTR_SHEXP_GU_B4   0x76000     ; 8 KiB (k_router_shexp_gu_b4: router BF16 GEMV + shexp gate/up, 4.6 KiB)
-%define KSLOT_HC_FUSED_BF16_B4  0x78000     ; 8 KiB (k_hc_fused_bf16_b4: MTP layer HC steps, 6.2 KiB)
 %undef KSLOT_CODE_SIZE
+%ifdef Q4_FUSE_HC               ; make FUSE=1 FUSE_HC=1
+%define KSLOT_HC_FUSED_BF16_B4  0x78000     ; 8 KiB (k_hc_fused_bf16_b4: MTP layer HC steps, 6.2 KiB)
 %define KSLOT_CODE_SIZE         0x7A000
+%else
+%define KSLOT_CODE_SIZE         0x78000
+%endif
 %endif
 %define KSLOT_KERNARG           0x4B000
 %define KSLOT_KERNARG_BASE  0x50000     ; 5632 * 128B = 704 KiB kernarg ring for B=6 async AQL

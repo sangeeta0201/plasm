@@ -25,6 +25,9 @@ default rel
 %error "Q4_FUSE: c = 1, MTP_K = 3, Q4_MAX_SEQ = 2048 build without FP8, SAMPLING or DF2 only"
 %endif
 %endif
+%if %isdef(Q4_FUSE_HC) && !%isdef(Q4_FUSE)   ; make FUSE=1 FUSE_HC=1: BF16 MTP HC steps
+%error "Q4_FUSE_HC needs Q4_FUSE"
+%endif
 
 extern kfd_init
 extern kfd_alloc
@@ -124,9 +127,13 @@ m_nl:           db 10,0
 %macro INCBIN_K 2
 align 64
 %1:
-%ifdef Q4_FUSE                      ; the kernels are built in build/fuse/ (Makefile)
+%ifdef Q4_FUSE                      ; the kernels are built in build/fuse/ or build/fuse_hc/ (Makefile)
 %substr %%f %2 7,-1
+%ifdef Q4_FUSE_HC
+%strcat %%p "build/fuse_hc/", %%f
+%else
 %strcat %%p "build/fuse/", %%f
+%endif
     incbin %%p
 %else
     incbin %2
@@ -251,7 +258,9 @@ INCBIN_K bk_gemv_q5k_sk,"build/k_gemv_q5k_sk.bin"
 INCBIN_K bk_qkvz_ba_b4, "build/k_qkvz_ba_b4.bin"
 INCBIN_K bk_rtr_dedup_shdn_b4, "build/k_router_dedup_shdn_b4.bin"
 INCBIN_K bk_rtr_shexp_gu_b4, "build/k_router_shexp_gu_b4.bin"
+%ifdef Q4_FUSE_HC
 INCBIN_K bk_hc_fused_bf16_b4, "build/k_hc_fused_bf16_b4.bin"
+%endif
 %endif
 %ifdef FP8
 INCBIN_K bk_tok_embed,  "build/k_tok_embed_fp8.bin"
@@ -2661,7 +2670,7 @@ qwen4_mtp_step:
     mov rsi,[r15+Q4Layer.hc_attn_down_inject]
     mov rdx,[r15+Q4Layer.hc_attn_up]
     mov ecx,260
-%if %isdef(FP8) || %isdef(Q4_FUSE)
+%if %isdef(FP8) || %isdef(Q4_FUSE_HC)
     mov r8,[r15+Q4Layer.hc_attn_norm]
     xor edi,edi                 ; norm only (BF16 HC pair; rows 1..3 unused)
     xor r9d,r9d
@@ -2829,7 +2838,7 @@ qwen4_mtp_step:
     mov r9d,1
     call Q5KD
 
-%if %isdef(FP8) || %isdef(Q4_FUSE)
+%if %isdef(FP8) || %isdef(Q4_FUSE_HC)
     ; Post-attention HC combine + pre-FFN HC mix: the BF16 HC pair
     lea rdi,[rbx+ACT_BLOCK_OUT]
     mov rsi,[r15+Q4Layer.hc_ffn_down_inject]
@@ -3068,7 +3077,7 @@ qwen4_mtp_step:
     call run_moe_by_type
 %endif
 
-%if %isdef(FP8) || %isdef(Q4_FUSE)
+%if %isdef(FP8) || %isdef(Q4_FUSE_HC)
     ; Post-FFN HC combine (+ shared expert) fused with the MTP head HC mix
     ; (BF16 HC pair): ACT_RES_HC = h_next, ACT_CUR / ACT_CUR_Q8 = head input
     lea rdi,[rbx+ACT_MOE_OUT]
@@ -3115,7 +3124,7 @@ qwen4_mtp_step:
     jz .mtp_sync
 
     ; 6. MTP Head HC Mix (Q5_K) + Compact 64K Q4_0 Draft Head (75.5 MB vs 540 MB!) + Argmax!
-%if !%isdef(FP8) && !%isdef(Q4_FUSE)   ; FP8, FUSE: the head mix ran with the post-FFN combine
+%if !%isdef(FP8) && !%isdef(Q4_FUSE_HC)   ; FP8, FUSE_HC: the head mix ran with the post-FFN combine
     mov rdi,[g_mtp_hc_norm]
     mov rsi,[g_mtp_hc_down]
     mov rdx,[g_mtp_hc_up]
@@ -3681,12 +3690,12 @@ run_hc_fused_b4:
 %endif ; FP8
 %endif
 
-%ifdef Q4_FUSE
+%ifdef Q4_FUSE_HC
 ; ============================================================================
 ; run_hc_fused_mtp(rdi = block_out (0: norm only), rsi = down_w, rdx = up_w,
 ;                  ecx = down_M (260 / 256), r8 = norm_w,
 ;                  r9 = shexp_out (0: none; else gate = ACT_SHEXP_GATE))
-; make FUSE=1, MTP layer: each HC step as one k_hc_fused_bf16_b4 dispatch
+; make FUSE=1 FUSE_HC=1, MTP layer: each HC step as one k_hc_fused_bf16_b4 dispatch
 ; (B = 1, + Q8_1 of ACT_CUR) on the BF16 copies of the Q5_K HC matrices
 ; (gguf_qwen4.asm). Q5KD stores ACT_BLOCK_OUT, so no zeroing; counters at
 ; +0x1000 (k_hc_up_c8_b4 uses +0x80..+0x17F).
@@ -6061,7 +6070,9 @@ _start:
     LOAD_K KSLOT_QKVZ_BA_B4,       bk_qkvz_ba_b4
     LOAD_K KSLOT_RTR_DEDUP_SHDN_B4, bk_rtr_dedup_shdn_b4
     LOAD_K KSLOT_RTR_SHEXP_GU_B4,  bk_rtr_shexp_gu_b4
+%ifdef Q4_FUSE_HC
     LOAD_K KSLOT_HC_FUSED_BF16_B4, bk_hc_fused_bf16_b4
+%endif
 %endif
 %ifdef FP8
     LOAD_K KSLOT_BFX_B4,           bk_bfx_b4
@@ -6287,7 +6298,7 @@ _start:
     mov ecx,8192/8              ; k_hc_fused_bf16_b8 + gdn_ctr (+0xB00) + k_ffn_fp8_b8 (+0x1A00..+0x1E84): zero once
 %elifdef B8_HALVES
     mov ecx,1024/8              ; + the half 1 counters of k_hc_up_c8_b8
-%elifdef Q4_FUSE
+%elifdef Q4_FUSE_HC
     mov ecx,8192/8              ; + the run_hc_fused_mtp counters (+0x1000)
 %else
     mov ecx,512/8               ; k_hc_up_c8_b4 counters: zero once (generation-counted)
