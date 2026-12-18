@@ -14,6 +14,7 @@ Exit status 0 = every store of every kernel is sc0 sc1.
 
 import argparse
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,8 @@ def main():
     ap.add_argument("--objdump", default="/opt/rocm/llvm/bin/llvm-objdump")
     ap.add_argument("--skip-desc", type=int, default=256, help="bytes of HSA kernel descriptor to skip")
     args = ap.parse_args()
+    if shutil.which(args.objdump) is None:
+        sys.exit(f"wt_stores: {args.objdump} not found; pass --objdump (OBJDUMP=... for make verify)")
     n_st = bad = 0
     for path in args.bin_files:
         insns = disassemble(path, args.objdump, args.skip_desc)
