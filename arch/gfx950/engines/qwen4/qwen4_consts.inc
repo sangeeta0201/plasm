@@ -313,6 +313,7 @@ endstruc
 %define KSLOT_GEMV_Q4_0_B4_FAST 0x56000     ; 4 KiB (B4: 2-wave b128 Q4_0 B=4, K>=2048, 48 VGPRs)
 %define KSLOT_GEMV_Q8_B4_FAST   0x57000     ; 4 KiB (B4: 2-wave b128 Q8_0 B=4, K>=2048, 48 VGPRs)
 %define KSLOT_GQA_GATE_FAST     0x60000     ; 8 KiB (gfx950: split-K MFMA flash-decode GQA + gate, 6.3 KiB, moved from 0x58000)
+                                            ; FUSE=1: k_gqa_gate_fast_q8 (-DQ8OUT), 8.4 KiB, runs into 0x62000 (free up to 0x64000)
 %define KSLOT_GDN_CONV_DELTA_B4 0x6B400     ; 5 KiB (gfx950 perf bw: chunked conv4+SiLU + delta rule, B=4, 4.5 KiB; was 0x62000)
 %define KSLOT_GEMV_Q4_0_B4_LX   0x6A000     ; 5 KiB (gfx950 perf bw: B=4 Q4_0, x via LDS, 16 vrows/WG, 4.8 KiB)
 %define KSLOT_GEMV_Q5K_SK       0x6C800     ; 2 KiB (gfx950 perf bw: split-K Q5_K, K = 8192, 1.9 KiB)
