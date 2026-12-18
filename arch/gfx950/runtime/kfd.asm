@@ -19,9 +19,9 @@
 ;       barrier: 0 = NOBAR (may overlap the previous packet, agent scope)
 ;                1 = BAR   (waits for the previous packet, agent scope)
 ;                2 = SYS   (waits for the previous packet, system scope)
-;       -DWT_STORES (every kernel store written through at system scope, see
-;       C4_GLOBAL in toolchain/isa/cdna4_gfx950.inc): 0 and 1 keep the
-;       agent-scope acquire and drop the release fence.
+;       -DWT_STORES (every kernel store written through at system scope: C4_GLOBAL
+;       in toolchain/isa/cdna4_gfx950.inc, checked by toolchain/verify/wt_stores.py):
+;       0 and 1 keep the agent-scope acquire and drop the release fence.
 ;   kfd_kick() -> void      (publish wptr, ring the doorbell, no wait)
 ;   kfd_sync() -> rax (0 ok, -1 on 15 s timeout)
 ;   kfd_dispatch(rdi, rsi, edx, ecx, r8d) -> rax   (enqueue SYS + sync)

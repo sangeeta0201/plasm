@@ -7,7 +7,8 @@ DF2 ?= 0
 SAMPLING ?= 0
 # make FUSE=1 (c = 1, MTP_K = 3, MAX_SEQ = 2048; not with FP8, SAMPLING, DF2 or C4): build/fuse/qwen4_kfd,
 # fewer dispatches per MTP round (main.asm Q4_FUSE) and write-through stores in every kernel (-DWT_STORES,
-# cdna4_gfx950.inc), so kfd_enqueue drops the release fence of each dispatch (kfd.asm).
+# cdna4_gfx950.inc), so kfd_enqueue drops the release fence of each dispatch (kfd.asm); make verify
+# checks that every store of every kernel is written through (toolchain/verify/wt_stores.py).
 # make FUSE=1 FUSE_HC=1: build/fuse_hc/qwen4_kfd, also each HC step of the MTP layer as one BF16
 # dispatch (main.asm Q4_FUSE_HC); that changes the draft numerics, so the output can differ
 FUSE ?= 0
@@ -322,6 +323,7 @@ verify: $(KERNEL_BINS) $(if $(FUSEDEF),$(FUSE_BINS)) $(BUILD)/qwen4_kfd
 	@for k in $(KERNELS) $(if $(FUSEDEF),$(FUSE_BINS:$(BUILD)/%.bin=%)); do \
 		python3 $(ROOT)/toolchain/verify/rdna.py --arch gfx950 --objdump $(OBJDUMP) --skip-desc 256 $(BUILD)/$$k.bin | tail -n 1 || exit 1; \
 	done
+	$(if $(filter -DWT_STORES,$(NASM_INC)),python3 $(ROOT)/toolchain/verify/wt_stores.py --objdump $(OBJDUMP) $(BUILD)/*.bin)
 	! readelf -lW $(BUILD)/qwen4_kfd | grep -q INTERP
 	readelf -lW $(BUILD)/qwen4_kfd | grep GNU_STACK
 
